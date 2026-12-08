@@ -7,7 +7,7 @@ import webbrowser
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QFont, QIcon, QImage, QPixmap
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -23,28 +23,14 @@ from PySide6.QtWidgets import (
 from lanimals.config import parse_size
 from lanimals.gui.i18n import button_text, t
 from lanimals.gui.qt_theme import QtTheme, mono_font, ui_font
-from lanimals.gui.theme import create_gear_image, load_app_icon_image
+from lanimals.gui.icons import app_icon_pixmap, gear_icon_pixmap, qr_code_pixmap
 from lanimals.gui.widgets import AnimatedToggle, ClickableLabel, WarmComboBox
-from lanimals.network import qr_pil_image
 
 if TYPE_CHECKING:
     from lanimals.gui.app import LANimalsApp
 
 
 logger = logging.getLogger("lanimals.views")
-
-
-def _pixmap_from_pil(image) -> QPixmap:
-    """复制像素数据，避免 Qt 图像继续引用会被回收的 Pillow 缓冲区。"""
-    rgba = image.convert("RGBA")
-    qimage = QImage(
-        rgba.tobytes("raw", "RGBA"),
-        rgba.width,
-        rgba.height,
-        rgba.width * 4,
-        QImage.Format.Format_RGBA8888,
-    ).copy()
-    return QPixmap.fromImage(qimage)
 
 
 def _card_style(theme: QtTheme) -> str:
@@ -101,7 +87,7 @@ class MainView(QWidget):
         header = QHBoxLayout()
         header.setSpacing(8)
         cat_icon = QLabel(self)
-        cat_icon.setPixmap(_pixmap_from_pil(load_app_icon_image(28)))
+        cat_icon.setPixmap(app_icon_pixmap(28))
         cat_icon.setFixedSize(28, 28)
         header.addWidget(cat_icon)
 
@@ -143,7 +129,7 @@ class MainView(QWidget):
         link_row.addWidget(self.link_label)
 
         gear = QToolButton(self)
-        gear.setIcon(QIcon(_pixmap_from_pil(create_gear_image(16, color=self.theme.text_muted))))
+        gear.setIcon(QIcon(gear_icon_pixmap(16, self.theme.text_muted)))
         gear.setIconSize(gear.iconSize())
         gear.setToolTip(t("gui.settingsTitle"))
         gear.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -224,8 +210,7 @@ class MainView(QWidget):
         self.qr_label.setText("")
         self.qr_label.setStyleSheet("background: transparent;")
         try:
-            image = qr_pil_image(url, scale=4, border=1)
-            self.qr_label.setPixmap(_pixmap_from_pil(image).scaled(
+            self.qr_label.setPixmap(qr_code_pixmap(url, scale=4, border=1).scaled(
                 168,
                 168,
                 Qt.AspectRatioMode.KeepAspectRatio,

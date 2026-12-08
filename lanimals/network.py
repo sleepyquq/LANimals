@@ -141,16 +141,21 @@ def terminal_qr(url: str) -> str:
     return output.getvalue()
 
 
-def qr_pil_image(url: str, scale: int = 6, border: int = 2) -> "Image.Image":
-    """生成适合 GUI 显示的高清 PIL Image 二维码。"""
+def qr_png_bytes(url: str, scale: int = 6, border: int = 2) -> bytes:
+    """生成适合 GUI 显示的二维码 PNG 数据（不需要 Pillow）。"""
     import segno
-    from PIL import Image
 
     buf = io.BytesIO()
     qr = segno.make(url, error="m", micro=False)
     qr.save(buf, kind="png", scale=scale, border=border, dark="#2d2926", light="#ffffff")
-    buf.seek(0)
-    img = Image.open(buf)
+    return buf.getvalue()
+
+
+def qr_pil_image(url: str, scale: int = 6, border: int = 2) -> "Image.Image":
+    """生成适合 GUI 显示的高清 PIL Image 二维码。"""
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(qr_png_bytes(url, scale=scale, border=border)))
     img.load()
     return img
 

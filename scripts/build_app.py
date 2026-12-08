@@ -16,8 +16,8 @@ from pathlib import Path
 # 打包版用不到、但会被依赖顺带拉进来的模块（只影响打包体积，不影响源码运行）：
 # - uvloop / watchfiles / yaml / dotenv：uvicorn[standard] 的可选加速与热重载组件，
 #   缺失时 uvicorn 自动回退到标准 asyncio 事件循环，桌面版从不使用热重载或 YAML 日志配置。
-# - Pillow 的 AVIF / WebP / 字体 / 色彩管理扩展：我们只用 PIL 画图标、读 PNG 二维码。
-#   注意：Web 端上传与预览图片由浏览器完成，与这里的 Pillow 解码器无关。
+# - Pillow：界面图标在打包时预渲染成 PNG（scripts/generate_assets.py），二维码由 Qt 解码，
+#   打包版运行时不需要 Pillow。Web 端上传与预览图片由浏览器完成，也与 Pillow 无关。
 # - PySide6.QtNetwork：桌面界面不用 Qt 网络栈（服务端是 uvicorn），排除后不再携带
 #   Qt 自带的 OpenSSL 与 TLS 插件。
 EXCLUDED_MODULES = [
@@ -25,12 +25,7 @@ EXCLUDED_MODULES = [
     "watchfiles",
     "yaml",
     "dotenv",
-    "PIL._avif",
-    "PIL._webp",
-    "PIL._imagingft",
-    "PIL._imagingcms",
-    "PIL._imagingtk",
-    "PIL.ImageQt",
+    "PIL",
     "PySide6.QtNetwork",
     "tkinter",
 ]
@@ -59,48 +54,96 @@ def _is_elf(path: Path) -> bool:
         return False
 
 
-def _prune_linux_gtk_theme(internal: Path) -> None:
-    """去掉 Qt 的 GTK3 主题插件，以及只有它才需要的 GTK/cairo/pango 等系统库。
+# 不会被 LANimals 加载的 Qt 插件：(插件子目录, 文件名中包含的关键字)。关键字为 None 表示整个目录。
+# - imageformats：界面只读 PNG（Qt 内置）和窗口图标 icon.ico（保留 qico）。
+# - iconengines：SVG 图标引擎，界面不用 SVG。
+# - tls / networkinformation：Qt 网络栈的插件，已不打包 QtNetwork。
+# - platformthemes 的 gtk3：界面全部自绘，不用 GTK 主题（Linux 上还会拖进约 40MB 系统库）。
+# - platforms：Windows 只用 qwindows；Linux 只用 xcb / wayland；各平台都保留 offscreen
+#   （发布流程的冒烟测试要用）。其余是嵌入式设备用的显示后端。
+# - egldeviceintegrations / generic：嵌入式 EGLFS 与 evdev/tuio 输入，只给上面那些后端用。
+UNUSED_QT_PLUGINS: list[tuple[str, str | None]] = [
+    ("imageformats", "gif"),
+    ("imageformats", "jpeg"),
+    ("imageformats", "tiff"),
+    ("imageformats", "webp"),
+    ("imageformats", "svg"),
+    ("imageformats", "icns"),
+    ("imageformats", "pdf"),
+    ("iconengines", None),
+    ("tls", None),
+    ("networkinformation", None),
+    ("platformthemes", "gtk3"),
+    ("platforms", "direct2d"),
+    ("platforms", "linuxfb"),
+    ("platforms", "vnc"),
+    ("platforms", "vkkhrdisplay"),
+    ("platforms", "eglfs"),
+    ("platforms", "minimal"),
+    ("egldeviceintegrations", None),
+    ("generic", None),
+]
 
-    LANimals 的界面全部自绘（qt_theme.py），不依赖 GTK 主题；这个插件却会把约 40MB
-    系统库拉进发布包。只删除“仅被 GTK 插件依赖”的库，其他组件仍需要的一律保留。
+
+def _unused_qt_plugin_files(app_dist: Path) -> list[Path]:
+    found = []
+    for plugins_dir in app_dist.rglob("plugins"):
+        if not plugins_dir.is_dir() or "PySide6" not in plugins_dir.as_posix():
+            continue
+        for subdir, keyword in UNUSED_QT_PLUGINS:
+            folder = plugins_dir / subdir
+            if not folder.is_dir():
+                continue
+            for item in folder.iterdir():
+                if item.is_file() and (keyword is None or keyword in item.name.lower()):
+                    found.append(item)
+    return found
+
+
+def _prune_linux_orphan_libs(app_dist: Path, removed: list[Path]) -> int:
+    """删除只被已移除插件依赖的共享库（按 ELF 的 DT_NEEDED 依赖图计算，Linux）。
+
+    其他任何仍保留的组件需要的库一律保留；没有任何文件声明依赖的库（可能被 dlopen）也保留。
     """
-    plugin = internal / "PySide6" / "Qt" / "plugins" / "platformthemes" / "libqgtk3.so"
-    if not plugin.exists():
-        return
-    top_level = {p.name: p for p in internal.iterdir() if p.is_file() and _is_elf(p)}
+    internal = app_dist / "_internal"
+    pool: dict[str, Path] = {}
+    for folder in (internal, internal / "PySide6" / "Qt" / "lib"):
+        if folder.is_dir():
+            for item in folder.iterdir():
+                if item.is_file() and not item.is_symlink() and _is_elf(item):
+                    pool[item.name] = item
 
     def closure(roots: list[Path]) -> set[str]:
         seen: set[str] = set()
         stack = list(roots)
         while stack:
             for name in _elf_needed(stack.pop()):
-                if name in top_level and name not in seen:
+                if name in pool and name not in seen:
                     seen.add(name)
-                    stack.append(top_level[name])
+                    stack.append(pool[name])
         return seen
 
-    others = [
-        p for p in internal.parent.rglob("*")
-        if p.is_file() and p != plugin and p.name not in top_level and _is_elf(p)
+    removed_set = set(removed)
+    roots = [
+        item for item in app_dist.rglob("*")
+        if item.is_file() and not item.is_symlink() and item not in removed_set
+        and item.name not in pool and _is_elf(item)
     ]
-    # 顶层库本身也可能被 dlopen（没人 NEEDED 它们），这些一律视为仍需要。
-    needed_anywhere = set().union(*(_elf_needed(p) for p in top_level.values())) | set().union(
-        *(_elf_needed(p) for p in others)
-    ) | _elf_needed(plugin)
-    unreferenced = [top_level[n] for n in top_level if n not in needed_anywhere]
-    keep = closure(others + unreferenced) | {p.name for p in unreferenced}
-    removable = closure([plugin]) - keep
-    plugin.unlink()
-    for name in sorted(removable):
-        top_level[name].unlink()
-    print(f"[Prune] 移除 GTK3 主题插件及 {len(removable)} 个仅它需要的系统库")
+    needed_anywhere: set[str] = set()
+    for item in [*roots, *pool.values(), *removed]:
+        needed_anywhere |= _elf_needed(item)
+    unreferenced = [pool[name] for name in pool if name not in needed_anywhere]
+    keep = closure(roots + unreferenced) | {item.name for item in unreferenced}
+    orphans = closure(removed) - keep
+    for name in sorted(orphans):
+        pool[name].unlink()
+    return len(orphans)
 
 
 def prune_bundle(app_dist: Path) -> None:
     """删除 PyInstaller 收集了、但 LANimals 运行时不会用到的 Qt 文件。"""
     removed = 0
-    for candidate in app_dist.rglob("*"):
+    for candidate in list(app_dist.rglob("*")):
         if candidate.is_symlink() or not candidate.exists():
             continue
         relative = candidate.as_posix()
@@ -113,8 +156,15 @@ def prune_bundle(app_dist: Path) -> None:
             candidate.unlink()
             removed += 1
     print(f"[Prune] 移除 {removed} 个未使用的 Qt 资源")
+
+    plugins = _unused_qt_plugin_files(app_dist)
     if sys.platform.startswith("linux"):
-        _prune_linux_gtk_theme(app_dist / "_internal")
+        # 先算依赖再删插件，确保读得到被删插件的依赖表。
+        orphan_count = _prune_linux_orphan_libs(app_dist, plugins)
+        print(f"[Prune] 移除 {orphan_count} 个只被未用插件依赖的共享库")
+    for plugin in plugins:
+        plugin.unlink()
+    print(f"[Prune] 移除 {len(plugins)} 个未使用的 Qt 插件")
 
 
 def main() -> int:
