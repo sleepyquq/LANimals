@@ -134,6 +134,14 @@
     "updateNetwork": "Download failed. Check your network and try again.",
     "updateFailed": "Update failed. Try again or update manually.",
     "updatedTo": "Updated to {version}",
-    "updateRolledBack": "The update did not finish; the previous version was kept"
+    "updateRolledBack": "The update did not finish; the previous version was kept",
+    "port": "Port",
+    "portInvalid": "Port must be a whole number from 1024 to 65535",
+    "portInUse": "Port {port} is used by another app. Try another one",
+    "sectionGeneral": "General",
+    "language": "Language",
+    "languageSystem": "System default",
+    "sectionAbout": "About",
+    "version": "Version"
   }
 }

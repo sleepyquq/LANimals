@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import logging
+import socket
 import sys
 import threading
 from pathlib import Path
@@ -14,6 +16,7 @@ from lanimals.cli import change_password, clear_data
 from lanimals.config import (
     create_config,
     load_config,
+    update_gui_language,
     update_gui_network_preferences,
     update_gui_settings,
     update_max_upload_size,
@@ -40,6 +43,37 @@ class NullWriter:
 
     def flush(self) -> None:
         pass
+
+
+class PortUnavailableError(RuntimeError):
+    """新端口已被其他程序占用；设置页据此提示用户换一个端口。"""
+
+    code = "portInUse"
+
+    def __init__(self, port: int) -> None:
+        super().__init__(f"端口 {port} 已被占用")
+        self.port = port
+
+
+# 端口被占用：EADDRINUSE；Windows 上被系统保留的端口段（如 Hyper-V）会报 WSAEACCES。
+_PORT_BUSY_ERRNOS = {errno.EADDRINUSE, errno.EACCES, 10048, 10013}
+
+
+def is_port_available(host: str, port: int) -> bool:
+    """按 Uvicorn 的方式试绑定一次，提前发现端口被占用。
+
+    Uvicorn 在非 Windows 平台会设置 SO_REUSEADDR（不会被 TIME_WAIT 挡住），
+    Windows 上该选项意味着可抢占端口，所以两边保持一致：只在非 Windows 设置。
+    只有“端口被占用/被保留”才判定不可用；其他错误交给真正启动时处理。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        if sys.platform != "win32":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError as error:
+            return error.errno not in _PORT_BUSY_ERRNOS and getattr(error, "winerror", None) not in _PORT_BUSY_ERRNOS
+    return True
 
 
 def _ensure_stdio() -> None:
@@ -73,6 +107,8 @@ class ServerController:
         self.use_domain = True
         # 开启后用自签名证书提供 HTTPS，所有访问地址随之换成 https://。
         self.https = False
+        # 控制面板界面语言："auto" 跟随系统。
+        self.language = "auto"
         self.bind_host: str = "127.0.0.1"
         self.port: int = 8787
         self.join_url: str = f"http://127.0.0.1:{self.port}/"
@@ -89,6 +125,7 @@ class ServerController:
             self.selected_adapter = config.gui_selected_adapter
             self.use_domain = config.gui_use_domain
             self.https = config.https
+            self.language = config.gui_language
 
         # 快速计算 IP 目标（主线程 0 阻塞）
         self._update_network_targets_fast()
@@ -111,6 +148,9 @@ class ServerController:
     def init_config_with_password(self, password: str) -> None:
         with self._lock:
             create_config(self.data_dir, password=password)
+            # 首次设密码前在设置页选过语言时，一并写入新配置。
+            if self.language != "auto":
+                update_gui_language(self.data_dir, self.language)
 
     def get_max_upload_size(self) -> str:
         with self._lock:
@@ -141,11 +181,16 @@ class ServerController:
         max_upload_size: str,
         use_domain: bool | None = None,
         https: bool | None = None,
+        port: int | None = None,
     ) -> str:
         """一次保存设置页的所有常规选项，并且只重启服务一次。"""
         with self._lock:
             if not self.has_config():
                 raise RuntimeError("配置尚未初始化")
+            # 换端口前先确认新端口空闲；被占用时不写配置、不停服务，保持原状。
+            if port is not None and port != self.port:
+                if not is_port_available(self._resolve_bind_host(local_only, adapter_name), port):
+                    raise PortUnavailableError(port)
             updated = update_gui_settings(
                 self.data_dir,
                 local_only=local_only,
@@ -153,6 +198,7 @@ class ServerController:
                 max_upload_size=max_upload_size,
                 use_domain=use_domain,
                 https=https,
+                port=port,
             )
             self.local_only = local_only
             self.selected_adapter = adapter_name
@@ -167,6 +213,13 @@ class ServerController:
             # “保存并重启”在服务已停时承担启动职责，避免留下仅写入配置的假成功状态。
             self.start()
         return updated.max_upload_size
+
+    def set_language(self, language: str) -> None:
+        """保存控制面板界面语言；只影响桌面界面，不重启服务。"""
+        with self._lock:
+            if self.has_config():
+                update_gui_language(self.data_dir, language)
+            self.language = language
 
     def update_password(self, new_password: str) -> None:
         with self._lock:
@@ -232,20 +285,26 @@ class ServerController:
             return
 
         # 局域网模式（仅枚举本地网卡，不发网络请求）
-        try:
-            selection = discover_lan_ipv4()
-            if self.selected_adapter:
-                matched = next((c.address for c in selection.candidates if c.adapter == self.selected_adapter), None)
-                self.bind_host = matched if matched else selection.address
-            else:
-                self.bind_host = selection.address
-        except Exception:
-            self.bind_host = "127.0.0.1"
+        self.bind_host = self._resolve_bind_host(False, self.selected_adapter)
 
         self.ip_url = f"{self._scheme}://{self.bind_host}:{config_port}/"
         # 同一地址已确认过域名时乐观显示 lanimals.local，后台重新注册并验证，失败再退回 IP。
         self.mdns_available = self.use_domain and self._mdns_verified_host == self.bind_host
         self.join_url = self._mdns_url(config_port) if self.mdns_available else self.ip_url
+
+    @staticmethod
+    def _resolve_bind_host(local_only: bool, adapter_name: str | None) -> str:
+        """按访问模式与所选网卡算出监听地址；找不到网卡时退回自动选择。"""
+        if local_only:
+            return "127.0.0.1"
+        try:
+            selection = discover_lan_ipv4()
+            if adapter_name:
+                matched = next((c.address for c in selection.candidates if c.adapter == adapter_name), None)
+                return matched if matched else selection.address
+            return selection.address
+        except Exception:
+            return "127.0.0.1"
 
     @property
     def _scheme(self) -> str:

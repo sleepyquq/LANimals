@@ -17,10 +17,12 @@ def _source(relative_path: str) -> str:
     return (PROJECT_ROOT / relative_path).read_text(encoding="utf-8")
 
 
-def test_settings_view_is_fixed_and_uses_warm_native_controls() -> None:
+def test_settings_view_scrolls_and_uses_warm_native_controls() -> None:
     source = _source("lanimals/gui/views.py")
 
-    assert "QScrollArea" not in source
+    # 设置项多于窗口高度时上下滚动，横向永不滚动。
+    assert "QScrollArea" in source
+    assert "ScrollBarAlwaysOff" in source
     assert "QComboBox" in source
     assert "QLineEdit" in source
     assert "self.lan_switch = AnimatedToggle(" in source

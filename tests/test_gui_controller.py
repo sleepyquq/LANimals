@@ -242,3 +242,81 @@ def test_disabling_fixed_domain_shows_ip_and_skips_mdns(
 
     # 重新打开桌面端后仍记住该选择。
     assert ServerController(data_dir=temp_data_dir).join_url == "http://192.168.1.100:8787/"
+
+
+def test_save_and_restart_moves_the_service_to_a_new_port(
+    temp_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl = ServerController(data_dir=temp_data_dir)
+    ctrl.init_config_with_password("pwd-test")
+    ctrl.is_running = True
+    restarts: list[str] = []
+
+    def fake_restart() -> None:
+        restarts.append("restart")
+        ctrl._update_network_targets_fast()
+
+    monkeypatch.setattr(ctrl, "restart", fake_restart)
+    new_port = _available_local_port()
+
+    ctrl.apply_settings(local_only=False, adapter_name=None, max_upload_size="2GB", port=new_port)
+
+    assert load_config(temp_data_dir).port == new_port
+    assert restarts == ["restart"]
+    assert ctrl.port == new_port
+    assert ctrl.ip_url.endswith(f":{new_port}/")
+
+
+def test_busy_port_is_rejected_without_touching_config_or_service(
+    temp_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lanimals.gui.controller import PortUnavailableError
+
+    ctrl = ServerController(data_dir=temp_data_dir)
+    ctrl.init_config_with_password("pwd-test")
+    ctrl.is_running = True
+    restarts: list[str] = []
+    monkeypatch.setattr(ctrl, "restart", lambda: restarts.append("restart"))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        busy_port = busy.getsockname()[1]
+        with pytest.raises(PortUnavailableError) as raised:
+            ctrl.apply_settings(local_only=True, adapter_name=None, max_upload_size="1GB", port=busy_port)
+
+    assert raised.value.port == busy_port
+    stored = load_config(temp_data_dir)
+    assert stored.port == 8787
+    assert stored.max_upload_size == "2GB"
+    assert restarts == []
+
+
+def test_same_port_is_not_probed_while_the_service_holds_it(
+    temp_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctrl = ServerController(data_dir=temp_data_dir)
+    ctrl.init_config_with_password("pwd-test")
+    monkeypatch.setattr(ctrl, "restart", lambda: None)
+    ctrl.is_running = True
+    monkeypatch.setattr(
+        "lanimals.gui.controller.is_port_available",
+        lambda _host, _port: pytest.fail("当前端口正被自己的服务占用，不应再探测"),
+    )
+
+    ctrl.apply_settings(local_only=False, adapter_name=None, max_upload_size="1GB", port=ctrl.port)
+    assert load_config(temp_data_dir).max_upload_size == "1GB"
+
+
+def test_language_choice_is_saved_and_survives_reopening(temp_data_dir: Path) -> None:
+    ctrl = ServerController(data_dir=temp_data_dir)
+    # 设密码前选的语言也要写进随后创建的配置。
+    ctrl.set_language("en")
+    ctrl.init_config_with_password("pwd-test")
+    assert load_config(temp_data_dir).gui_language == "en"
+
+    ctrl.set_language("zh-CN")
+    assert ServerController(data_dir=temp_data_dir).language == "zh-CN"

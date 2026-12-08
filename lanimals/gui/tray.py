@@ -6,7 +6,7 @@ import logging
 import sys
 from typing import Callable
 
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from lanimals.gui.i18n import t
@@ -40,6 +40,7 @@ class SystemTray:
 
         self._icon: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
+        self._actions: dict[str, QAction] = {}
 
     @property
     def available(self) -> bool:
@@ -53,11 +54,17 @@ class SystemTray:
                 logger.warning("当前桌面环境没有系统托盘，关闭按钮将改为最小化。")
                 return
             menu = QMenu()
-            menu.addAction(t("gui.trayShow")).triggered.connect(lambda: self.on_show())
-            menu.addAction(t("gui.trayOpen")).triggered.connect(lambda: self.on_open_browser())
-            menu.addAction(t("gui.trayToggle")).triggered.connect(lambda: self.on_toggle_server())
+            self._actions = {
+                "gui.trayShow": menu.addAction(t("gui.trayShow")),
+                "gui.trayOpen": menu.addAction(t("gui.trayOpen")),
+                "gui.trayToggle": menu.addAction(t("gui.trayToggle")),
+            }
             menu.addSeparator()
-            menu.addAction(t("gui.trayExit")).triggered.connect(lambda: self.stop_and_exit())
+            self._actions["gui.trayExit"] = menu.addAction(t("gui.trayExit"))
+            self._actions["gui.trayShow"].triggered.connect(lambda: self.on_show())
+            self._actions["gui.trayOpen"].triggered.connect(lambda: self.on_open_browser())
+            self._actions["gui.trayToggle"].triggered.connect(lambda: self.on_toggle_server())
+            self._actions["gui.trayExit"].triggered.connect(lambda: self.stop_and_exit())
 
             icon = QSystemTrayIcon(_tray_icon())
             icon.setToolTip("LANimals")
@@ -95,3 +102,13 @@ class SystemTray:
             except Exception:
                 pass
             self._menu = None
+        self._actions = {}
+
+    def retranslate(self) -> None:
+        """切换界面语言后更新托盘菜单文字，不重建原生托盘图标。"""
+        for key, action in self._actions.items():
+            try:
+                action.setText(t(key))
+            except RuntimeError:
+                # 菜单已随托盘销毁。
+                pass

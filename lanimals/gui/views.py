@@ -7,7 +7,7 @@ import webbrowser
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtGui import QFont, QIcon, QIntValidator
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -15,12 +15,16 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QApplication,
+    QComboBox,
+    QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from lanimals.config import parse_size
+from lanimals import __version__
+from lanimals.config import MAX_PORT, parse_size, validate_port
 from lanimals.gui.i18n import button_text, t
 from lanimals.gui.qt_theme import QtTheme, mono_font, ui_font
 from lanimals.gui.icons import app_icon_pixmap, gear_icon_pixmap, qr_code_pixmap
@@ -41,6 +45,89 @@ def _card_style(theme: QtTheme) -> str:
             border: 1px solid {theme.card_border};
             border-radius: 10px;
         }}
+    """
+
+
+def _scroll_style(theme: QtTheme) -> str:
+    # 只给滚动区域自身和内容容器去底色，不能把透明背景继承给卡片和输入控件。
+    return f"""
+        QScrollArea#settings-scroll, QWidget#settings-content {{
+            background: transparent;
+            border: none;
+        }}
+        QScrollArea#settings-scroll QScrollBar:vertical {{
+            background: transparent;
+            width: 6px;
+            margin: 2px 0 2px 0;
+        }}
+        QScrollArea#settings-scroll QScrollBar::handle:vertical {{
+            background: {theme.card_border};
+            border-radius: 3px;
+            min-height: 28px;
+        }}
+        QScrollArea#settings-scroll QScrollBar::handle:vertical:hover {{
+            background: {theme.secondary_hover};
+        }}
+        QScrollArea#settings-scroll QScrollBar::add-line:vertical,
+        QScrollArea#settings-scroll QScrollBar::sub-line:vertical {{
+            height: 0;
+        }}
+        QScrollArea#settings-scroll QScrollBar::add-page:vertical,
+        QScrollArea#settings-scroll QScrollBar::sub-page:vertical {{
+            background: transparent;
+        }}
+    """
+
+
+def _combo_style(theme: QtTheme) -> str:
+    return f"""
+        QComboBox {{
+            background: {theme.entry_background};
+            border: 1px solid {theme.entry_border};
+            border-radius: 7px;
+            color: {theme.text_main};
+            padding: 0 26px 0 10px;
+        }}
+        QComboBox:hover {{ border-color: {theme.secondary_hover}; }}
+        QComboBox:disabled {{ color: {theme.text_subtle}; }}
+        QComboBox::drop-down {{ border: none; width: 24px; }}
+        QComboBox QAbstractItemView {{
+            background: {theme.card};
+            border: 1px solid {theme.card_border};
+            color: {theme.text_main};
+            selection-background-color: {theme.secondary_hover};
+            outline: none;
+        }}
+    """
+
+
+def _entry_style(theme: QtTheme) -> str:
+    return f"""
+        QLineEdit {{
+            background: {theme.entry_background};
+            border: 1px solid {theme.entry_border};
+            border-radius: 7px;
+            color: {theme.text_main};
+            padding: 0 8px;
+        }}
+        QLineEdit:focus {{ border-color: {theme.accent}; }}
+        QLineEdit:disabled {{ color: {theme.text_subtle}; }}
+    """
+
+
+def _secondary_button_style(theme: QtTheme) -> str:
+    return f"""
+        QPushButton {{
+            background: {theme.secondary_button};
+            border: none;
+            border-radius: 7px;
+            color: {theme.secondary_text};
+            min-height: 28px;
+            padding: 0 14px;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton:hover {{ background: {theme.secondary_hover}; }}
     """
 
 
@@ -236,7 +323,7 @@ class MainView(QWidget):
 
 
 class SettingsView(QWidget):
-    """固定高度设置页：不含滚动容器，所有控件在单页内完整呈现。"""
+    """设置页：各分组放在可上下滚动的区域里，“保存并重启”固定在底部始终可见。"""
 
     def __init__(self, app: LANimalsApp, theme: QtTheme, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -249,40 +336,54 @@ class SettingsView(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 6, 16, 14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # 内容超出窗口高度时可上下滚动；横向永不滚动。
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setObjectName("settings-scroll")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setStyleSheet(_scroll_style(self.theme))
+        self.scroll_area.viewport().setAutoFillBackground(False)
+        content = QWidget(self.scroll_area)
+        content.setObjectName("settings-content")
+        # 宽度始终跟随窗口：字体偏宽或网卡名很长时压缩控件，而不是让内容溢出被裁掉。
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.scroll_area.setWidget(content)
+        outer.addWidget(self.scroll_area, 1)
+
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(16, 6, 10, 10)
         layout.setSpacing(0)
 
-        # 网络：局域网访问开关已在主页，这里只保留网卡选择。
-        layout.addWidget(self._section_caption(t("gui.sectionNetwork")))
-        net_card, net_rows = self._card()
+        # 网络：局域网访问开关已在主页，这里保留网卡、端口、固定域名与 HTTPS。
+        layout.addWidget(self._section_caption(t("gui.sectionNetwork"), content))
+        net_card, net_rows = self._card(content)
         self.adapter_menu = WarmComboBox(self.theme, net_card)
         self.adapter_menu.setFixedHeight(30)
         self.adapter_menu.setMinimumWidth(120)
+        # 网卡名可能很长：不按最长选项撑宽，超出部分省略显示。
+        self.adapter_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.adapter_menu.setMinimumContentsLength(8)
         self.adapter_menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.adapter_menu.setStyleSheet(
-            f"""
-            QComboBox {{
-                background: {self.theme.entry_background};
-                border: 1px solid {self.theme.entry_border};
-                border-radius: 7px;
-                color: {self.theme.text_main};
-                padding: 0 26px 0 10px;
-            }}
-            QComboBox:hover {{ border-color: {self.theme.secondary_hover}; }}
-            QComboBox:disabled {{ color: {self.theme.text_subtle}; }}
-            QComboBox::drop-down {{ border: none; width: 24px; }}
-            QComboBox QAbstractItemView {{
-                background: {self.theme.card};
-                border: 1px solid {self.theme.card_border};
-                color: {self.theme.text_main};
-                selection-background-color: {self.theme.secondary_hover};
-                outline: none;
-            }}
-            """
-        )
+        self.adapter_menu.setStyleSheet(_combo_style(self.theme))
         self.adapter_menu.currentTextChanged.connect(self._on_adapter_selected)
         self._add_row(net_rows, net_card, t("gui.networkAdapter"), self.adapter_menu, stretch_control=True)
+
+        # 端口：换端口后访问地址和二维码随之变化，保存时会先检查端口是否空闲。
+        self.port_entry = QLineEdit(net_card)
+        self.port_entry.setPlaceholderText("8787")
+        self.port_entry.setFixedSize(72, 30)
+        self.port_entry.setMaxLength(5)
+        self.port_entry.setValidator(QIntValidator(0, MAX_PORT, self.port_entry))
+        self.port_entry.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.port_entry.setStyleSheet(_entry_style(self.theme))
+        self.port_entry.textChanged.connect(self._on_setting_edited)
+        self._add_row(net_rows, net_card, t("gui.port"), self.port_entry)
 
         # 固定域名：开启时主页展示 lanimals.local，IP 作为备用地址显示在本行标题下。
         self.domain_switch = AnimatedToggle(self.theme, net_card)
@@ -309,8 +410,8 @@ class SettingsView(QWidget):
         layout.addSpacing(14)
 
         # 群聊：上传上限与密码。
-        layout.addWidget(self._section_caption(t("gui.sectionChat")))
-        chat_card, chat_rows = self._card()
+        layout.addWidget(self._section_caption(t("gui.sectionChat"), content))
+        chat_card, chat_rows = self._card(content)
         upload_control = QWidget(chat_card)
         upload_layout = QHBoxLayout(upload_control)
         upload_layout.setContentsMargins(0, 0, 0, 0)
@@ -319,19 +420,7 @@ class SettingsView(QWidget):
         self.upload_entry.setPlaceholderText("2")
         self.upload_entry.setFixedSize(58, 30)
         self.upload_entry.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.upload_entry.setStyleSheet(
-            f"""
-            QLineEdit {{
-                background: {self.theme.entry_background};
-                border: 1px solid {self.theme.entry_border};
-                border-radius: 7px;
-                color: {self.theme.text_main};
-                padding: 0 8px;
-            }}
-            QLineEdit:focus {{ border-color: {self.theme.accent}; }}
-            QLineEdit:disabled {{ color: {self.theme.text_subtle}; }}
-            """
-        )
+        self.upload_entry.setStyleSheet(_entry_style(self.theme))
         self.upload_entry.textChanged.connect(self._on_setting_edited)
         unit = QLabel("GB", upload_control)
         unit.setStyleSheet(f"color: {self.theme.text_muted}; font-size: 11px;")
@@ -341,51 +430,46 @@ class SettingsView(QWidget):
 
         self.password_button = QPushButton(button_text("gui.modify"), chat_card)
         self.password_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.password_button.setStyleSheet(
-            f"""
-            QPushButton {{
-                background: {self.theme.secondary_button};
-                border: none;
-                border-radius: 7px;
-                color: {self.theme.secondary_text};
-                min-height: 28px;
-                padding: 0 14px;
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{ background: {self.theme.secondary_hover}; }}
-            """
-        )
+        self.password_button.setStyleSheet(_secondary_button_style(self.theme))
         self.password_button.clicked.connect(self._on_change_password)
         self._add_row(chat_rows, chat_card, t("gui.roomPassword"), self.password_button)
         layout.addWidget(chat_card)
+        layout.addSpacing(14)
 
-        self.upload_error_label = QLabel("", self)
-        self.upload_error_label.setMinimumHeight(18)
-        self.upload_error_label.setContentsMargins(4, 4, 4, 0)
-        self.upload_error_label.setStyleSheet(f"color: {self.theme.danger}; font-size: 10px;")
-        layout.addWidget(self.upload_error_label)
-        layout.addStretch(1)
+        # 通用：控制面板界面语言，选择后立即生效，不重启服务。
+        layout.addWidget(self._section_caption(t("gui.sectionGeneral"), content))
+        general_card, general_rows = self._card(content)
+        self.language_menu = WarmComboBox(self.theme, general_card)
+        self.language_menu.setFixedHeight(30)
+        self.language_menu.setMinimumWidth(120)
+        self.language_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.language_menu.setStyleSheet(_combo_style(self.theme))
+        # 语言名称用各自的母语书写，选错语言时也能认出来。
+        for code, label in (("auto", t("gui.languageSystem")), ("zh-CN", "简体中文"), ("en", "English")):
+            self.language_menu.addItem(label, code)
+        self.language_menu.currentIndexChanged.connect(self._on_language_selected)
+        self._add_row(general_rows, general_card, t("gui.language"), self.language_menu)
+        layout.addWidget(general_card)
+        layout.addSpacing(14)
 
-        self.save_restart_button = QPushButton(button_text("gui.saveAndRestart"), self)
-        self.save_restart_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.save_restart_button.setStyleSheet(
-            _button_style(self.theme, self.theme.accent, self.theme.accent_hover, "#ffffff")
-            + f"""
-            QPushButton {{ padding: 0 28px; }}
-            QPushButton:disabled {{
-                background: {self.theme.secondary_button};
-                color: {self.theme.text_subtle};
-            }}
-            """
+        # 关于：版本号与“检查更新”。只有点击按钮时才会访问 GitHub。
+        layout.addWidget(self._section_caption(t("gui.sectionAbout"), content))
+        about_card, about_rows = self._card(content)
+        self.version_label = QLabel(f"v{__version__}", about_card)
+        self.version_label.setStyleSheet(f"color: {self.theme.text_muted}; font-size: 10px;")
+        self.update_button = QPushButton(about_card)
+        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_button.setStyleSheet(
+            _secondary_button_style(self.theme)
+            + f"QPushButton:disabled {{ color: {self.theme.text_subtle}; }}"
         )
-        self.save_restart_button.clicked.connect(self._on_save_settings)
-        # 按文字宽度收紧并居中，与下方居中的清除按钮对齐。
-        layout.addWidget(self.save_restart_button, alignment=Qt.AlignmentFlag.AlignHCenter)
-        layout.addSpacing(6)
+        self.update_button.clicked.connect(lambda: self.app.check_for_updates())
+        self._add_row(about_rows, about_card, t("gui.version"), self.update_button, subtitle=self.version_label)
+        layout.addWidget(about_card)
+        layout.addSpacing(10)
 
-        # 危险操作弱化为文字按钮，不再用大面积红色抢占页面。
-        self.clear_button = QPushButton(button_text("gui.clearData"), self)
+        # 危险操作弱化为文字按钮放在最下方，不再用大面积红色抢占页面。
+        self.clear_button = QPushButton(button_text("gui.clearData"), content)
         self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clear_button.setStyleSheet(
             f"""
@@ -402,18 +486,49 @@ class SettingsView(QWidget):
             """
         )
         self.clear_button.clicked.connect(self._on_clear_data)
-        # 与上方按钮一样按文字宽度居中，悬停底色只覆盖文字区域。
+        # 按文字宽度居中，悬停底色只覆盖文字区域。
         layout.addWidget(self.clear_button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(1)
 
-    def _section_caption(self, text: str) -> QLabel:
-        caption = QLabel(text, self)
+        # 底部固定区：错误提示与“保存并重启”，滚到哪里都能看见。
+        footer = QWidget(self)
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(16, 0, 16, 12)
+        footer_layout.setSpacing(0)
+        self.upload_error_label = QLabel("", footer)
+        self.upload_error_label.setMinimumHeight(18)
+        self.upload_error_label.setWordWrap(True)
+        self.upload_error_label.setContentsMargins(4, 2, 4, 2)
+        self.upload_error_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.upload_error_label.setStyleSheet(f"color: {self.theme.danger}; font-size: 10px;")
+        footer_layout.addWidget(self.upload_error_label)
+
+        self.save_restart_button = QPushButton(button_text("gui.saveAndRestart"), footer)
+        self.save_restart_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_restart_button.setStyleSheet(
+            _button_style(self.theme, self.theme.accent, self.theme.accent_hover, "#ffffff")
+            + f"""
+            QPushButton {{ padding: 0 28px; }}
+            QPushButton:disabled {{
+                background: {self.theme.secondary_button};
+                color: {self.theme.text_subtle};
+            }}
+            """
+        )
+        self.save_restart_button.clicked.connect(self._on_save_settings)
+        # 按文字宽度收紧并居中。
+        footer_layout.addWidget(self.save_restart_button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        outer.addWidget(footer)
+
+    def _section_caption(self, text: str, parent: QWidget) -> QLabel:
+        caption = QLabel(text, parent)
         caption.setFont(ui_font(9, QFont.Weight.DemiBold))
         caption.setContentsMargins(6, 0, 0, 6)
         caption.setStyleSheet(f"color: {self.theme.text_muted};")
         return caption
 
-    def _card(self) -> tuple[QFrame, QVBoxLayout]:
-        card = QFrame(self)
+    def _card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame(parent)
         card.setObjectName("settings-card")
         card.setStyleSheet(_card_style(self.theme))
         rows = QVBoxLayout(card)
@@ -473,6 +588,7 @@ class SettingsView(QWidget):
                 self.upload_error_label.clear()
             except Exception as error:
                 logger.debug("读取上传上限失败: %s", error)
+            self.port_entry.setText(str(self.app.controller.port))
 
             auto_text = t("gui.autoDetect")
             self._adapter_map = {auto_text: None}
@@ -491,6 +607,7 @@ class SettingsView(QWidget):
             )
             self.adapter_menu.setCurrentText(selected)
             self.adapter_menu.blockSignals(False)
+            self._select_language(self.app.controller.language)
             self.domain_switch.set_state(self.app.controller.use_domain, animated=False, emit=False)
             self.https_switch.set_state(self.app.controller.https, animated=False, emit=False)
             self._update_backup_ip_label()
@@ -498,6 +615,48 @@ class SettingsView(QWidget):
             self._set_settings_controls_enabled(not self._save_pending)
         finally:
             self._refreshing = False
+
+    def _select_language(self, code: str) -> None:
+        index = self.language_menu.findData(code)
+        self.language_menu.blockSignals(True)
+        self.language_menu.setCurrentIndex(max(0, index))
+        self.language_menu.blockSignals(False)
+
+    def export_draft(self) -> dict[str, object] | None:
+        """切换语言会重建页面；先导出尚未保存的改动，重建后原样还原。"""
+        if not self._has_unsaved_changes:
+            return None
+        return {
+            "adapter": self._adapter_map.get(self.adapter_menu.currentText()),
+            "port": self.port_entry.text(),
+            "upload": self.upload_entry.text(),
+            "use_domain": self.domain_switch.isChecked(),
+            "https": self.https_switch.isChecked(),
+        }
+
+    def import_draft(self, draft: dict[str, object]) -> None:
+        self._refreshing = True
+        try:
+            label = next(
+                (label for label, adapter in self._adapter_map.items() if adapter == draft["adapter"]),
+                None,
+            )
+            if label is not None:
+                self.adapter_menu.setCurrentText(label)
+            self.port_entry.setText(str(draft["port"]))
+            self.upload_entry.setText(str(draft["upload"]))
+            self.domain_switch.set_state(bool(draft["use_domain"]), animated=False, emit=False)
+            self.https_switch.set_state(bool(draft["https"]), animated=False, emit=False)
+        finally:
+            self._refreshing = False
+        self._mark_settings_dirty()
+
+    def _on_language_selected(self, index: int) -> None:
+        if self._refreshing or self._save_pending:
+            return
+        code = self.language_menu.itemData(index)
+        if code and code != self.app.controller.language:
+            self.app.change_language(code)
 
     def _on_adapter_selected(self, choice: str) -> None:
         if self._refreshing or self._save_pending:
@@ -540,9 +699,11 @@ class SettingsView(QWidget):
     def _set_settings_controls_enabled(self, enabled: bool) -> None:
         """保存/重启期间冻结所有会影响同一份主机配置的字段；没有改动时不可保存。"""
         self.adapter_menu.setEnabled(enabled and not self.app.controller.local_only)
+        self.port_entry.setEnabled(enabled)
         self.domain_switch.setEnabled(enabled)
         self.https_switch.setEnabled(enabled)
         self.upload_entry.setEnabled(enabled)
+        self.language_menu.setEnabled(enabled)
         self.save_restart_button.setEnabled(enabled and self._has_unsaved_changes)
 
     def _on_save_settings(self) -> None:
@@ -556,6 +717,11 @@ class SettingsView(QWidget):
             return
         if not 0.1 <= number <= 512:
             self.upload_error_label.setText(t("gui.maxUploadSizeInvalid"))
+            return
+        try:
+            port = validate_port(int(self.port_entry.text().strip()))
+        except ValueError:
+            self.upload_error_label.setText(t("gui.portInvalid"))
             return
 
         self._save_pending = True
@@ -571,6 +737,7 @@ class SettingsView(QWidget):
                 max_upload_size=f"{number:g}GB",
                 use_domain=use_domain,
                 https=https,
+                port=port,
             ),
             on_success=self._finish_settings_save,
             on_error=self._handle_settings_save_error,
@@ -585,7 +752,10 @@ class SettingsView(QWidget):
         self._save_pending = False
         logger.warning("保存并重启设置失败: %s", error)
         self.save_restart_button.setText(button_text("gui.saveAndRestart"))
-        self.upload_error_label.setText(t("gui.settingsSaveFailed"))
+        if getattr(error, "code", "") == "portInUse":
+            self.upload_error_label.setText(t("gui.portInUse", port=getattr(error, "port", "")))
+        else:
+            self.upload_error_label.setText(t("gui.settingsSaveFailed"))
         self._set_settings_controls_enabled(True)
 
     def _on_change_password(self) -> None:
