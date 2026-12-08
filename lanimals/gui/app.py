@@ -27,7 +27,7 @@ from lanimals import __version__, updater
 
 from lanimals.gui.controller import ServerController
 from lanimals.gui.dialogs import ClearDataDialog, InWindowModalOverlay, PasswordDialog, UpdateDialog
-from lanimals.gui.i18n import button_text, t
+from lanimals.gui.i18n import button_text, init_i18n, t
 from lanimals.gui.qt_theme import WINDOW_CORNER_RADIUS, QtTheme, current_theme, ui_font_families
 from lanimals.gui.single_instance import SingleInstanceLock
 from lanimals.gui.tray import SystemTray
@@ -154,6 +154,8 @@ class LANimalsApp(QMainWindow):
         # 已有配置时服务会在窗口显示后立即启动；这段时间主页显示“启动中”而不是“已停止”。
         self._service_starting = self.controller.has_config()
         self.controller.add_status_listener(self._on_server_status_changed)
+        # 设置页手动选过语言时按所选语言显示，否则跟随系统。
+        init_i18n(self.controller.language)
 
         self._build_ui()
         self._connect_cross_thread_events()
@@ -248,6 +250,9 @@ class LANimalsApp(QMainWindow):
         self.settings_view = SettingsView(self, self.theme, self.page_host)
         self.page_host.add_page("main", self.main_view)
         self.page_host.add_page("settings", self.settings_view)
+        # 版本号与“检查更新”在设置页底部的“关于”分组里。
+        self.update_button = self.settings_view.update_button
+        self._reset_update_button()
         self.show_main(initial=True)
 
     def _connect_cross_thread_events(self) -> None:
@@ -263,6 +268,8 @@ class LANimalsApp(QMainWindow):
             item = self.page_header_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                # 先隐藏：deleteLater 要等事件循环才真正销毁，期间不能和新标题叠在一起。
+                widget.hide()
                 widget.deleteLater()
         self.page_header_layout.addStretch(1)
 
@@ -271,6 +278,8 @@ class LANimalsApp(QMainWindow):
             item = self.page_header_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                # 先隐藏：deleteLater 要等事件循环才真正销毁，期间不能和新标题叠在一起。
+                widget.hide()
                 widget.deleteLater()
         back = HoverToolButton("←", "", self.theme, parent=self.page_header)
         back.clicked.connect(self.show_main)
@@ -279,27 +288,6 @@ class LANimalsApp(QMainWindow):
         self.page_header_layout.addWidget(back)
         self.page_header_layout.addWidget(title)
         self.page_header_layout.addStretch(1)
-        # 版本号兼“检查更新”入口：只有点击时才会访问 GitHub。
-        self.update_button = QPushButton(self.page_header)
-        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.update_button.setStyleSheet(
-            f"""
-            QPushButton {{
-                background: transparent;
-                border: none;
-                border-radius: 6px;
-                color: {self.theme.text_muted};
-                font-size: 11px;
-                padding: 2px 6px;
-            }}
-            QPushButton:hover {{ background: {self.theme.secondary_button}; color: {self.theme.text_main}; }}
-            QPushButton:disabled {{ color: {self.theme.text_subtle}; }}
-            """
-        )
-        self.update_button.clicked.connect(self.check_for_updates)
-        self.update_button.destroyed.connect(self._forget_update_button)
-        self._reset_update_button()
-        self.page_header_layout.addWidget(self.update_button)
 
     def show_main(self, initial: bool = False) -> None:
         self._clear_page_header()
@@ -442,8 +430,45 @@ class LANimalsApp(QMainWindow):
         self.main_view.toast.setText(t("gui.clearSuccess"))
         self.schedule_toast_clear(self.main_view.toast)
 
-    def _forget_update_button(self, *_args: object) -> None:
-        self.update_button = None
+    def change_language(self, language: str) -> None:
+        """保存界面语言并立即重建页面；不重启服务，尚未保存的设置草稿原样保留。"""
+        try:
+            self.controller.set_language(language)
+        except Exception as error:
+            logger.warning("保存界面语言失败: %s", error)
+            self.settings_view.refresh_settings(force=True)
+            return
+        init_i18n(language)
+        self._rebuild_pages()
+
+    def _rebuild_pages(self) -> None:
+        current = self.page_host._current_name or "main"
+        old_main, old_settings = self.main_view, self.settings_view
+        draft = old_settings.export_draft()
+        scroll_value = old_settings.scroll_area.verticalScrollBar().value()
+
+        self.main_view = MainView(self, self.theme, self.page_host)
+        self.settings_view = SettingsView(self, self.theme, self.page_host)
+        self.page_host.add_page("main", self.main_view)
+        self.page_host.add_page("settings", self.settings_view)
+        self.update_button = self.settings_view.update_button
+        self._reset_update_button()
+        self._update_main_view()
+        self.settings_view.refresh_settings(force=True)
+        if draft is not None:
+            self.settings_view.import_draft(draft)
+
+        for page in (old_main, old_settings):
+            page.hide()
+            page.deleteLater()
+        self.page_host._current_name = None
+        if current == "settings":
+            self._show_settings_header()
+        else:
+            self._clear_page_header()
+        self.page_host.show_page(current, direction=0)
+        self.settings_view.scroll_area.verticalScrollBar().setValue(scroll_value)
+        self.tray.retranslate()
 
     def _reset_update_button(self) -> None:
         if self.update_button is None:
@@ -452,7 +477,7 @@ class LANimalsApp(QMainWindow):
             self.update_button.setText(button_text("gui.checkingUpdate"))
             self.update_button.setEnabled(False)
             return
-        self.update_button.setText(f"v{__version__} · " + button_text("gui.checkUpdate"))
+        self.update_button.setText(button_text("gui.checkUpdate"))
         self.update_button.setEnabled(True)
 
     def _flash_update_button(self, key: str) -> None:

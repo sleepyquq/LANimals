@@ -58,6 +58,7 @@ def test_settings_buttons_show_ampersands_literally(english) -> None:
     assert _displayed(view.clear_button) == "Clear all chat history & files"
 
     view.upload_entry.setText("2")
+    view.port_entry.setText("8787")
     view._on_save_settings()
     assert _displayed(view.save_restart_button) == t("gui.savingAndRestarting")
 

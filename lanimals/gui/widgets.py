@@ -144,6 +144,11 @@ class WarmComboBox(QComboBox):
     def __init__(self, theme: QtTheme, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._theme = theme
+        # 设置页可以滚动：滚轮只滚动页面，不能悄悄改掉下拉框的选项。
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API 命名
+        event.ignore()
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API 命名
         super().paintEvent(event)

@@ -134,6 +134,14 @@
     "updateNetwork": "下载失败，请检查网络后重试。",
     "updateFailed": "升级失败，请重试或手动升级。",
     "updatedTo": "已升级到 {version}",
-    "updateRolledBack": "升级没有完成，已保留原来的版本"
+    "updateRolledBack": "升级没有完成，已保留原来的版本",
+    "port": "端口",
+    "portInvalid": "端口需为 1024 ~ 65535 之间的整数",
+    "portInUse": "端口 {port} 已被其他程序占用，请换一个",
+    "sectionGeneral": "通用",
+    "language": "语言",
+    "languageSystem": "跟随系统",
+    "sectionAbout": "关于",
+    "version": "版本"
   }
 }

@@ -77,13 +77,13 @@ def _load_json_file(file_path: Path) -> dict[str, Any]:
 
 
 def init_i18n(lang_code: str | None = None) -> None:
-    """初始化多语言资源。"""
+    """初始化多语言资源；lang_code 为 None 或 "auto" 时跟随系统语言。"""
     global _CURRENT_TRANSLATIONS, _FALLBACK_TRANSLATIONS, _INITIALIZED
 
     locales_dir = _get_locales_dir()
     _FALLBACK_TRANSLATIONS = _load_json_file(locales_dir / "en.json")
 
-    chosen_lang = lang_code or _detect_system_language()
+    chosen_lang = lang_code if lang_code and lang_code != "auto" else _detect_system_language()
     if chosen_lang == "zh-CN":
         _CURRENT_TRANSLATIONS = _load_json_file(locales_dir / "zh-CN.json")
     else:

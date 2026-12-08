@@ -53,12 +53,16 @@ def _release(version: str) -> updater.ReleaseInfo:
     )
 
 
-def test_settings_header_shows_version_and_reports_up_to_date(
+def test_about_section_shows_version_and_reports_up_to_date(
     qt_application: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = _window(tmp_path, monkeypatch)
-    assert window.update_button is not None
-    assert f"v{__version__}" in window.update_button.text()
+    assert window.update_button is window.settings_view.update_button
+    assert window.settings_view.version_label.text() == f"v{__version__}"
+    assert window.update_button.text() == t("gui.checkUpdate")
+    # 顶栏只保留返回与标题，更新入口在设置页下方的“关于”分组。
+    assert not window.page_header.isAncestorOf(window.update_button)
+    assert window.settings_view.scroll_area.widget().isAncestorOf(window.update_button)
 
     monkeypatch.setattr(updater, "check_latest", lambda: _release(f"v{__version__}"))
     window.update_button.click()
