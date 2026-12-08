@@ -31,3 +31,31 @@ def test_requirements_file_contains_every_runtime_dependency():
         if line.strip() and not line.lstrip().startswith("#")
     }
     assert runtime <= requirements
+
+
+def test_build_excludes_only_modules_the_app_never_imports():
+    """打包时排除的模块必须确实没被 LANimals 源码直接导入，否则打包版会缺功能。"""
+    import ast
+    import importlib.util
+
+    project = Path(__file__).parents[1]
+    spec = importlib.util.spec_from_file_location("build_app", project / "scripts" / "build_app.py")
+    build_app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_app)
+    excluded = set(build_app.EXCLUDED_MODULES)
+
+    imported: set[str] = set()
+    for source in (project / "lanimals").rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+                imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+
+    clashes = {
+        name for name in imported
+        if any(name == ex or name.startswith(ex + ".") for ex in excluded)
+    }
+    assert not clashes

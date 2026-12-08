@@ -105,8 +105,10 @@ jobs:
 
       - name: Package macOS Artifact
         if: runner.os == 'macOS'
+        # 用 ditto 而不是 zip -r：zip -r 会把 .app 内框架的符号链接展开成多份实体文件，
+        # 让包体积翻倍。ditto 保留符号链接，与 Finder 和应用内升级助手的解压方式一致。
         run: |
-          cd dist && zip -r LANimals-macos.zip LANimals.app
+          cd dist && ditto -c -k --sequesterRsrc --keepParent LANimals.app LANimals-macos.zip
 
       - name: Package Linux Artifact
         if: runner.os == 'Linux'
