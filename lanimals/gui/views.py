@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QApplication,
+    QComboBox,
     QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -364,6 +366,8 @@ class SettingsView(QWidget):
         self.scroll_area.viewport().setAutoFillBackground(False)
         content = QWidget(self.scroll_area)
         content.setObjectName("settings-content")
+        # 宽度始终跟随窗口：字体偏宽或网卡名很长时压缩控件，而不是让内容溢出被裁掉。
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.scroll_area.setWidget(content)
         outer.addWidget(self.scroll_area, 1)
 
@@ -377,6 +381,9 @@ class SettingsView(QWidget):
         self.adapter_menu = WarmComboBox(self.theme, net_card)
         self.adapter_menu.setFixedHeight(30)
         self.adapter_menu.setMinimumWidth(120)
+        # 网卡名可能很长：不按最长选项撑宽，超出部分省略显示。
+        self.adapter_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.adapter_menu.setMinimumContentsLength(8)
         self.adapter_menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.adapter_menu.setStyleSheet(_combo_style(self.theme))
         self.adapter_menu.currentTextChanged.connect(self._on_adapter_selected)

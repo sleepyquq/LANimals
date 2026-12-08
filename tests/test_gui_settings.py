@@ -349,3 +349,21 @@ def test_mouse_wheel_scrolls_the_page_instead_of_changing_a_dropdown(qt_applicat
     assert view.language_menu.currentIndex() == before
     assert not event.isAccepted()
     assert app.language_changes == []
+
+
+def test_long_adapter_names_do_not_widen_the_settings_page(qt_application: QApplication) -> None:
+    app = _QueuedApp()
+    app.controller.get_lan_candidates = lambda: [
+        ("vEthernet (Default Switch) with an unusually long adapter name", "192.168.137.1")
+    ]
+    view = SettingsView(app, current_theme())
+    view.resize(340, 394)
+    view.refresh_settings()
+    view.show()
+    try:
+        qt_application.processEvents()
+        content = view.scroll_area.widget()
+        assert content.width() <= view.scroll_area.viewport().width()
+        assert view.adapter_menu.minimumSizeHint().width() < 200
+    finally:
+        view.hide()
