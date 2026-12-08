@@ -167,7 +167,10 @@ def test_bottom_buttons_are_compact_and_centered(qt_application: QApplication, b
         center = button.mapTo(view, button.rect().center()).x()
         # 与字体无关：按钮宽度等于文字所需宽度（没有被拉伸到整行），且水平居中。
         # CI 的 Windows 镜像缺少字体，按页面宽度比例断言会因字宽不同而误报。
-        assert button.width() == button.sizeHint().width()
+        # 字体缺失的 CI 上文字可能比窗口还宽，此时按钮收窄到可用宽度而不是溢出窗口。
+        margins = button.parentWidget().layout().contentsMargins()
+        available = button.parentWidget().width() - margins.left() - margins.right()
+        assert button.width() == min(button.sizeHint().width(), available)
         assert abs(center - view.width() / 2) <= 2
     finally:
         view.hide()
