@@ -6,29 +6,20 @@ import logging
 import sys
 from typing import Callable
 
-from PIL import Image
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from lanimals.gui.i18n import t
-from lanimals.gui.theme import load_app_icon_image
+from lanimals.gui.icons import app_icon_image
 
 logger = logging.getLogger("lanimals.tray")
 
 
-def create_tray_image(size: int = 64) -> Image.Image:
-    """加载与窗口和任务栏完全一致的应用图标。"""
-    return load_app_icon_image(size)
-
-
 def _tray_icon() -> QIcon:
+    """与窗口和任务栏完全一致的应用图标。"""
     icon = QIcon()
     for size in (16, 32, 64):
-        rgba = create_tray_image(size).convert("RGBA")
-        image = QImage(
-            rgba.tobytes("raw", "RGBA"), rgba.width, rgba.height, rgba.width * 4, QImage.Format.Format_RGBA8888
-        ).copy()
-        icon.addPixmap(QPixmap.fromImage(image))
+        icon.addPixmap(QPixmap.fromImage(app_icon_image(size)))
     return icon
 
 
