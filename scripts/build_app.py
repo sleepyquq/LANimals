@@ -86,7 +86,9 @@ UNUSED_QT_PLUGINS: list[tuple[str, str | None]] = [
 
 
 def _unused_qt_plugin_files(app_dist: Path) -> list[Path]:
-    found = []
+    # macOS 的 .app 里 Resources/ 与 Frameworks/ 互相用符号链接指向同一批文件，
+    # 按真实路径去重，只删真实文件。
+    found: dict[Path, Path] = {}
     for plugins_dir in app_dist.rglob("plugins"):
         if not plugins_dir.is_dir() or "PySide6" not in plugins_dir.as_posix():
             continue
@@ -96,8 +98,23 @@ def _unused_qt_plugin_files(app_dist: Path) -> list[Path]:
                 continue
             for item in folder.iterdir():
                 if item.is_file() and (keyword is None or keyword in item.name.lower()):
-                    found.append(item)
-    return found
+                    found.setdefault(item.resolve(), item.resolve())
+    return list(found.values())
+
+
+def _remove_dangling_symlinks(app_dist: Path) -> None:
+    for root, dirs, files in os.walk(app_dist):
+        for name in dirs + files:
+            path = Path(root) / name
+            if path.is_symlink() and not path.exists():
+                path.unlink()
+
+
+def _resign_macos_bundle(app_dist: Path) -> None:
+    """裁剪会改变 .app 内容，必须重新做 ad-hoc 签名，否则 macOS 会提示“已损坏”。"""
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_dist)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_dist)], check=True)
+    print("[Sign] 已重新签名并校验 .app")
 
 
 def _prune_linux_orphan_libs(app_dist: Path, removed: list[Path]) -> int:
@@ -164,7 +181,10 @@ def prune_bundle(app_dist: Path) -> None:
         print(f"[Prune] 移除 {orphan_count} 个只被未用插件依赖的共享库")
     for plugin in plugins:
         plugin.unlink()
+    _remove_dangling_symlinks(app_dist)
     print(f"[Prune] 移除 {len(plugins)} 个未使用的 Qt 插件")
+    if sys.platform == "darwin":
+        _resign_macos_bundle(app_dist)
 
 
 def main() -> int:
