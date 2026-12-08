@@ -93,13 +93,63 @@ def test_main_view_and_tray_use_the_same_canonical_icon_as_the_taskbar() -> None
     views_source = _source("lanimals/gui/views.py")
     tray_source = _source("lanimals/gui/tray.py")
 
-    assert "load_app_icon_image(28)" in views_source
-    assert "load_app_icon_image(size)" in tray_source
+    assert "app_icon_pixmap(28)" in views_source
+    assert "app_icon_image(size)" in tray_source
 
     icon_path = PROJECT_ROOT / "lanimals/gui/assets/icon.png"
     with Image.open(icon_path) as source:
         expected = source.convert("RGBA").resize((28, 28), Image.Resampling.LANCZOS)
     assert load_app_icon_image(28).tobytes() == expected.tobytes()
+
+
+def _qimage_rgba_bytes(image) -> bytes:
+    from PySide6.QtGui import QImage
+
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    rows = []
+    for y in range(image.height()):
+        line = image.constScanLine(y)
+        rows.append(bytes(line)[: image.width() * 4])
+    return b"".join(rows)
+
+
+def test_prerendered_icons_match_the_pillow_drawing_pixel_for_pixel() -> None:
+    """打包版不带 Pillow，靠预渲染 PNG；它们必须与 Pillow 现场绘制的像素完全一致。"""
+    from lanimals.gui.icons import (
+        APP_ICON_SIZES,
+        GEAR_ICON_COLORS,
+        GEAR_ICON_SIZE,
+        app_icon_asset,
+        app_icon_image,
+        gear_icon_asset,
+        gear_icon_image,
+    )
+    import re
+
+    from lanimals.gui.theme import create_gear_image
+
+    for size in APP_ICON_SIZES:
+        assert app_icon_asset(size).exists()
+        assert _qimage_rgba_bytes(app_icon_image(size)) == load_app_icon_image(size).tobytes()
+
+    # 设置齿轮按当前主题的 text_muted 着色；每个主题的颜色都必须有预渲染图。
+    theme_colors = set(re.findall(r'text_muted="(#[0-9a-fA-F]{6})"', _source("lanimals/gui/qt_theme.py")))
+    assert theme_colors and theme_colors <= set(GEAR_ICON_COLORS)
+    for color in GEAR_ICON_COLORS:
+        assert gear_icon_asset(GEAR_ICON_SIZE, color).exists()
+        expected = create_gear_image(GEAR_ICON_SIZE, color=color).tobytes()
+        assert _qimage_rgba_bytes(gear_icon_image(GEAR_ICON_SIZE, color)) == expected
+
+
+def test_qr_code_pixmap_matches_the_pillow_decoding() -> None:
+    from lanimals.gui.icons import qr_code_image
+    from lanimals.network import qr_pil_image
+
+    url = "http://192.168.1.20:8787/"
+    expected = qr_pil_image(url, scale=4, border=1).convert("RGBA")
+    image = qr_code_image(url, scale=4, border=1)
+    assert (image.width(), image.height()) == expected.size
+    assert _qimage_rgba_bytes(image) == expected.tobytes()
 
 
 def test_ease_out_cubic_has_a_fast_start_and_safe_bounds() -> None:

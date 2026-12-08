@@ -9,8 +9,10 @@ from __future__ import annotations
 import math
 import sys
 from pathlib import Path
-from typing import Literal
-from PIL import Image, ImageDraw
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 # ==========================================
 # 1. 调色板 (深浅二元组 (Light, Dark))
@@ -98,6 +100,8 @@ FONT_LINK = font_mono(12, "normal")    # 访问地址链接字体
 
 def create_cat_logo_image(size: int = 64) -> Image.Image:
     """绘制与 Web 端一致的暖橙小猫 Logo 图标（8x 超采样确保小尺寸锐利清晰）。"""
+    from PIL import Image, ImageDraw
+
     scale = 8
     img_size = size * scale
     img = Image.new("RGBA", (img_size, img_size), (0, 0, 0, 0))
@@ -148,6 +152,8 @@ def create_cat_logo_image(size: int = 64) -> Image.Image:
 
 def load_app_icon_image(size: int) -> Image.Image:
     """从窗口/任务栏的同一张品牌资源加载图标，缺失时才回退到矢量绘制。"""
+    from PIL import Image, ImageDraw
+
     asset_path = Path(__file__).resolve().parent / "assets" / "icon.png"
     try:
         with Image.open(asset_path) as source:
@@ -159,6 +165,8 @@ def load_app_icon_image(size: int) -> Image.Image:
 
 def create_gear_image(size: int = 16, color: str = "#82756a") -> Image.Image:
     """绘制现代扁平、线条规整的标准设置齿轮（8 个方平机械齿 + 中间通透轴孔，绝不像太阳）。"""
+    from PIL import Image, ImageDraw
+
     scale = 4
     img_size = size * scale
     img = Image.new("RGBA", (img_size, img_size), (0, 0, 0, 0))
@@ -195,6 +203,8 @@ def create_gear_image(size: int = 16, color: str = "#82756a") -> Image.Image:
 
 def create_minimize_icon(size: int = 12, color: str = "#82756a", thickness: int = 2) -> Image.Image:
     """矢量绘制高清最小化横线图标（绝不依赖系统字体符号）。"""
+    from PIL import Image, ImageDraw
+
     scale = 4
     img_size = size * scale
     img = Image.new("RGBA", (img_size, img_size), (0, 0, 0, 0))
@@ -210,6 +220,8 @@ def create_minimize_icon(size: int = 12, color: str = "#82756a", thickness: int 
 
 def create_close_icon(size: int = 12, color: str = "#82756a", thickness: int = 2) -> Image.Image:
     """矢量绘制高清关闭 X 图标（绝不依赖系统字体符号，无方框乱码）。"""
+    from PIL import Image, ImageDraw
+
     scale = 4
     img_size = size * scale
     img = Image.new("RGBA", (img_size, img_size), (0, 0, 0, 0))

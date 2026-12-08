@@ -165,15 +165,26 @@ def main() -> int:
     try:
         ok = wait_for_http(url, process, args.timeout)
         elapsed = time.monotonic() - started
+        if ok:
+            # 服务就绪后界面会刷新二维码等内容；稍等片刻再检查日志里有没有界面报错。
+            time.sleep(3)
+            ok = process.poll() is None
+            if not ok:
+                print(f"打包版在服务就绪后退出，返回码 {process.returncode}", flush=True)
     finally:
         stop(process)
 
     log_file = data_dir / "lanimals_gui.log"
+    log_text = log_file.read_text(encoding="utf-8", errors="replace") if log_file.exists() else ""
+    problems = [marker for marker in ("Traceback", "[ERROR]", "生成二维码失败") if marker in log_text]
+    if ok and problems:
+        print(f"打包版界面日志出现异常：{problems}", flush=True)
+        ok = False
     if ok:
         print(f"[OK] 打包版在 {elapsed:.1f} 秒内启动并返回 200", flush=True)
-    elif log_file.exists():
+    elif log_text:
         print("---- lanimals_gui.log ----", flush=True)
-        print(log_file.read_text(encoding="utf-8", errors="replace"), flush=True)
+        print(log_text, flush=True)
     # 删除测试配置：Windows/Linux 的数据目录在 dist/LANimals 内，随后会被打进发布包。
     shutil.rmtree(data_dir, ignore_errors=True)
     if not ok:
