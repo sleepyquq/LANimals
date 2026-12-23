@@ -136,6 +136,9 @@ input[type="password"]:focus { border-color: var(--orange); box-shadow: 0 0 0 3p
 .attachment-icon { flex: none; font-size: 19px; }
 .attachment-copy { min-width: 0; flex: 1; }
 .attachment-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.attachment-name-action { cursor: pointer; }
+.attachment-name-action:hover { text-decoration: underline; }
+.attachment-name-action:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; border-radius: 4px; }
 .attachment-size { display: block; color: var(--muted); font-size: 12px; }
 .attachment-download { position: absolute; top: 50%; right: 5px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: #795330; text-decoration: none; transform: translateY(-50%); transition: color 140ms ease, background 140ms ease; }
 .attachment-download:hover { color: var(--orange-dark); background: rgba(238,143,54,.12); }

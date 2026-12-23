@@ -459,7 +459,7 @@ function revealMediaViewerPosition() {
   );
 }
 
-function showMediaViewerItem(index, revealPosition = false) {
+function showMediaViewerItem(index, revealPosition = false, autoplay = false) {
   const items = getMediaViewerItems();
   if (!items.length) return;
   const nextIndex = Math.max(0, Math.min(index, items.length - 1));
@@ -468,6 +468,9 @@ function showMediaViewerItem(index, revealPosition = false) {
   mediaViewerIndex = nextIndex;
   mediaViewerTrigger = trigger;
   mediaViewerStage.replaceChildren(viewerMedia);
+  if (autoplay && trigger.dataset.mediaKind !== "image") {
+    viewerMedia.play().catch(() => {});
+  }
   mediaViewerPrevious.disabled = nextIndex === 0;
   mediaViewerNext.disabled = nextIndex === items.length - 1;
   // 在独立原件页交给 Safari 原生查看和分享，避免视频播放后长按手势被网页查看器干扰。
@@ -489,11 +492,11 @@ function moveMediaViewer(step) {
   showMediaViewerItem(nextIndex, true);
 }
 
-function openMediaViewer(trigger) {
+function openMediaViewer(trigger, autoplay = false) {
   const items = getMediaViewerItems();
   const index = items.indexOf(trigger);
   if (index < 0) return;
-  showMediaViewerItem(index);
+  showMediaViewerItem(index, false, autoplay);
   document.documentElement.classList.add("media-viewer-open");
   mediaViewer.showModal();
 }
@@ -651,13 +654,15 @@ function createMessageArticle(message, sameSender) {
         attachment.className = "attachment";
         attachment.innerHTML = '<span class="attachment-icon" aria-hidden="true">📄</span>';
         const media = createMediaPreview(item);
+        let previewNode = null;
         if (media) {
           attachment.classList.add("has-preview");
-          const previewNode = media.matches("img")
+          previewNode = media.matches("img")
             ? createImagePreviewButton(item, media)
             : createMediaPreviewShell(item, media);
           media.addEventListener("error", () => {
             previewNode.remove();
+            previewNode = null;
             attachment.classList.remove("has-preview");
           });
           attachment.prepend(previewNode);
@@ -667,6 +672,32 @@ function createMessageArticle(message, sameSender) {
         const name = document.createElement("strong");
         name.className = "attachment-name";
         name.textContent = item.original_name;
+        if (media) {
+          // 点击文件名直接打开媒体查看器；音视频自动开始播放，图片仅打开。
+          const isImage = media.matches("img");
+          name.classList.add("attachment-name-action");
+          name.setAttribute("role", "button");
+          name.tabIndex = 0;
+          const nameHint = isImage
+            ? t("attachment.viewImage", { name: item.original_name })
+            : t("attachment.playMedia", { name: item.original_name });
+          name.setAttribute("aria-label", nameHint);
+          name.title = nameHint;
+          const openFromName = () => {
+            if (!previewNode) return;
+            const trigger = previewNode.classList.contains("attachment-viewer-trigger")
+              ? previewNode
+              : previewNode.querySelector(".attachment-viewer-trigger");
+            if (trigger) openMediaViewer(trigger, !isImage);
+          };
+          name.addEventListener("click", openFromName);
+          name.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openFromName();
+            }
+          });
+        }
         const size = document.createElement("small");
         size.className = "attachment-size";
         size.textContent = formatBytes(item.size);
