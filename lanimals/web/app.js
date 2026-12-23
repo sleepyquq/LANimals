@@ -492,10 +492,18 @@ function moveMediaViewer(step) {
   showMediaViewerItem(nextIndex, true);
 }
 
+// 打开查看器前暂停消息列表里正在播的音视频，避免和查看器里的播放叠在一起。
+function pauseInlineMedia() {
+  for (const media of messages.querySelectorAll("audio, video")) {
+    if (!media.paused) media.pause();
+  }
+}
+
 function openMediaViewer(trigger, autoplay = false) {
   const items = getMediaViewerItems();
   const index = items.indexOf(trigger);
   if (index < 0) return;
+  pauseInlineMedia();
   showMediaViewerItem(index, false, autoplay);
   document.documentElement.classList.add("media-viewer-open");
   mediaViewer.showModal();
