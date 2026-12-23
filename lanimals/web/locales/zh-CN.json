@@ -36,6 +36,7 @@
     "download": "下载 {name}",
     "viewImage": "查看 {name}",
     "viewMedia": "查看 {name}",
+    "playMedia": "播放 {name}",
     "closePreview": "关闭媒体查看",
     "previousMedia": "上一个媒体",
     "nextMedia": "下一个媒体",

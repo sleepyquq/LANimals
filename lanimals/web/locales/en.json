@@ -36,6 +36,7 @@
     "download": "Download {name}",
     "viewImage": "View {name}",
     "viewMedia": "View {name}",
+    "playMedia": "Play {name}",
     "closePreview": "Close media viewer",
     "previousMedia": "Previous media",
     "nextMedia": "Next media",

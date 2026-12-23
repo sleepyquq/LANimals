@@ -96,6 +96,7 @@ def test_composer_is_floating_combined_drop_zone_and_ui_uses_locale_files(tmp_pa
     assert zh.json()["attachment"]["viewImage"] == "查看 {name}"
     assert zh.json()["attachment"]["closePreview"] == "关闭媒体查看"
     assert zh.json()["attachment"]["viewMedia"] == "查看 {name}"
+    assert zh.json()["attachment"]["playMedia"] == "播放 {name}"
     assert zh.json()["attachment"]["previousMedia"] == "上一个媒体"
     assert zh.json()["attachment"]["nextMedia"] == "下一个媒体"
     assert zh.json()["attachment"]["imagePosition"] == "{current} / {total}"
@@ -114,6 +115,7 @@ def test_composer_is_floating_combined_drop_zone_and_ui_uses_locale_files(tmp_pa
     assert en.json()["attachment"]["viewImage"] == "View {name}"
     assert en.json()["attachment"]["closePreview"] == "Close media viewer"
     assert en.json()["attachment"]["viewMedia"] == "View {name}"
+    assert en.json()["attachment"]["playMedia"] == "Play {name}"
     assert en.json()["attachment"]["previousMedia"] == "Previous media"
     assert en.json()["attachment"]["nextMedia"] == "Next media"
     assert en.json()["attachment"]["imagePosition"] == "{current} / {total}"
@@ -253,9 +255,12 @@ def test_composer_is_floating_combined_drop_zone_and_ui_uses_locale_files(tmp_pa
     assert "function createViewerMedia(trigger)" in script
     assert 'mediaViewerSystemOpen.hidden = !["image", "video"].includes(trigger.dataset.mediaKind);' in script
     assert "mediaViewerSystemOpen.href = trigger.dataset.previewUrl;" in script
-    assert "function openMediaViewer(trigger)" in script
+    assert "function openMediaViewer(trigger, autoplay = false)" in script
+    assert "function pauseInlineMedia()" in script
+    assert 'messages.querySelectorAll("audio, video")' in script
+    assert "openMediaViewer(trigger, !isImage)" in script
     assert "function closeMediaViewer()" in script
-    assert "function showMediaViewerItem(index, revealPosition = false)" in script
+    assert "function showMediaViewerItem(index, revealPosition = false, autoplay = false)" in script
     assert "function moveMediaViewer(step)" in script
     assert "function finishMediaViewerSwipe(event)" in script
     assert "function shouldStartMediaViewerSwipe(target, clientY)" in script
